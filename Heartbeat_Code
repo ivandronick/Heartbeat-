@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Heart Protocol</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    /* Фаза 1: Терминал */
+    #terminal {
+      position: fixed;
+      inset: 0;
+      background: #000000;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 28px;
+      z-index: 10;
+      font-family: ui-monospace, "SF Mono", "Cascadia Mono", "Menlo", "Consolas", monospace;
+      font-size: clamp(13px, 3.6vw, 16px);
+      line-height: 1.85;
+      transition: opacity 0.7s ease, transform 0.7s ease;
+    }
+
+    #terminal.hidden {
+      opacity: 0;
+      transform: scale(0.97);
+      pointer-events: none;
+    }
+
+    .term-inner {
+      max-width: 520px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .term-line {
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .term-line.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .tag-sys { color: #d94f6e; }
+    .tag-white { color: #f2f2f2; font-weight: 600; }
+    .txt-pink { color: #c95b73; }
+    .txt-green { color: #4ade80; font-weight: 700; text-shadow: 0 0 10px rgba(74, 222, 128, 0.45); }
+    .txt-dim { color: #8c8c96; }
+    .txt-bright { color: #ffffff; }
+
+    .cursor {
+      display: inline-block;
+      width: 8px;
+      height: 1.1em;
+      background: #ff4d79;
+      vertical-align: -2px;
+      margin-left: 4px;
+      animation: blink 0.8s step-end infinite;
+    }
+
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0; }
+    }
+
+    /* Фаза 2: Canvas с сердцем */
+    #scene {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      opacity: 0;
+      transition: opacity 0.8s ease;
+    }
+
+    #scene.active {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="terminal">
+    <div class="term-inner" id="term-lines"></div>
+  </div>
+
+  <canvas id="scene"></canvas>
+
+  <script>
+    // Инициализация Telegram WebApp
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor('#000000');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#000000');
+    }
+
+    function haptic(type = 'light') {
+      try {
+        if (tg && tg.HapticFeedback) {
+          tg.HapticFeedback.impactOccurred(type);
+        }
+      } catch (_) {}
+    }
+
+    // Признания на 32 языках мира
+    const PHRASES = [
+      "Я тебя люблю", "I love you", "Je t'aime", "Te amo", "Ti amo",
+      "Ich liebe dich", "Eu te amo", "사랑해", "愛してる", "我爱你",
+      "Seni seviyorum", "Σ' αγαπώ", "Kocham cię", "Ik hou van jou",
+      "Jag älskar dig", "Jeg elsker dig", "Jeg elsker deg", "Rakastan sinua",
+      "Miluji tě", "Szeretlek", "Te iubesc", "Обичам те", "Я тебе кохаю",
+      "Volim te", "Anh yêu em", "ฉันรักเธอ", "Aku cinta kamu", "Mahal kita",
+      "मैं तुमसे प्यार करता हूँ", "أحبك", "אני אוהב אותך", "Aroha ahau ki a koe"
+    ];
+
+    const SHORT_PHRASES = [
+      "Te amo", "Ti amo", "사랑해", "我爱你", "愛してる", "أحبك",
+      "Volim te", "I love you", "Je t'aime", "Σ' αγαπώ", "Eu te amo", "Miluji tě"
+    ];
+
+    // Палитра цветов слов (неоново-розовые, малиновые, коралловые, белые акценты)
+    const PALETTE = [
+      "#ff2a5f", "#ff4d79", "#ff7597", "#e63956",
+      "#ff99b4", "#d6336c", "#ff5c8a", "#ff1e4d",
+      "#ff85a2", "#ffffff", "#ff6b8b", "#e04868"
+    ];
+
+    // === ФАЗА 1: Автоматический терминал (3 секунды) ===
+    const terminalEl = document.getElementById('terminal');
+    const termLinesEl = document.getElementById('term-lines');
+
+    const TERMINAL_SEQUENCE = [
+      { delay: 120,  html: `<span class="tag-sys">[system]</span> <span class="txt-pink">Initializing heart.PROTOCOL_v2.0...</span>` },
+      { delay: 680,  html: `<span class="tag-sys">[kernel]</span> <span class="txt-dim">Loading 32 language packs... OK</span>` },
+      { delay: 1260, html: `<span class="tag-sys">[render]</span> <span class="txt-dim">Compiling heart_matrix (36x300)... DONE</span>` },
+      { delay: 1840, html: `<span class="tag-white">[status]</span> <span class="txt-green">READY</span>` },
+      { delay: 2350, html: `<span class="txt-bright">&gt; Launching sequence...</span><span class="cursor"></span>` }
+    ];
+
+    let startedHeart = false;
+
+    function runTerminal() {
+      TERMINAL_SEQUENCE.forEach((step) => {
+        setTimeout(() => {
+          const div = document.createElement('div');
+          div.className = 'term-line';
+          div.innerHTML = step.html;
+          termLinesEl.appendChild(div);
+          requestAnimationFrame(() => div.classList.add('visible'));
+          haptic('light');
+        }, step.delay);
+      });
+
+      // Автоматический переход ровно через 3 секунды
+      setTimeout(startHeartPhase, 3000);
+    }
+
+    // === ФАЗА 2: Масштабное, заполненное и отдалённое сердце на Retina Canvas ===
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d');
+
+    let W = 0, H = 0, DPR = 1;
+    let words = [];
+    let bgParticles = [];
+    let burstParticles = [];
+    let ripples = [];
+    let heartStartTime = 0;
+    let animFrameId = null;
+
+    // Неявная формула классического сердца: (x^2 + y^2 - 1)^3 - x^2 * y^3 <= 0
+    function isInsideHeart(x, y) {
+      const a = x * x + y * y - 1;
+      return (a * a * a - x * x * y * y * y) <= 0;
+    }
+
+    function getHeartSegments(ny) {
+      const segments = [];
+      const step = 0.004;
+      let inSeg = false;
+      let segStart = 0;
+
+      for (let nx = -1.25; nx <= 1.25; nx += step) {
+        const inside = isInsideHeart(nx, ny);
+        if (inside && !inSeg) {
+          inSeg = true;
+          segStart = nx;
+        } else if (!inside && inSeg) {
+          inSeg = false;
+          segments.push([segStart, nx - step]);
+        }
+      }
+      if (inSeg) segments.push([segStart, 1.25]);
+      return segments;
+    }
+
+    function pickColor() {
+      // Редкие яркие белые акценты, основа — насыщенные розово-малиновые оттенки
+      const r = Math.random();
+      if (r < 0.08) return "#ffffff";
+      return PALETTE[Math.floor(Math.random() * PALETTE.length)];
+    }
+
+    function buildHeartWords() {
+      words = [];
+      const isPortrait = H > W;
+      // Отдалённый масштаб: ~78% ширины на телефоне, ~64% высоты на десктопе
+      const baseSize = isPortrait ? Math.min(W * 0.78, H * 0.56) : Math.min(H * 0.64, W * 0.52);
+      const scaleX = baseSize * 0.44;
+      const scaleY = baseSize * 0.44;
+
+      const ROWS = 36;
+      const yMax = 1.20;
+      const yMin = -0.97;
+      const baseFontSize = Math.max(7.5, Math.min(12, baseSize * 0.0245));
+
+      let phraseIdx = 0;
+
+      for (let r = 0; r < ROWS; r++) {
+        const t = r / (ROWS - 1); // 0 (верх) -> 1 (низ)
+        const ny = yMax - t * (yMax - yMin);
+        const segments = getHeartSegments(ny);
+
+        for (const [x1, x2] of segments) {
+          const leftPx = x1 * scaleX;
+          const rightPx = x2 * scaleX;
+          const segWidth = rightPx - leftPx;
+          if (segWidth < baseFontSize * 2.1) continue;
+
+          const rowItems = [];
+          let usedWidth = 0;
+          const gap = baseFontSize * 0.75;
+
+          let safety = 0;
+          while (safety < 40) {
+            safety++;
+            const fontSize = baseFontSize * (0.86 + Math.random() * 0.28);
+            const weight = Math.random() < 0.35 ? 600 : 400;
+            const remaining = segWidth - usedWidth - (rowItems.length > 0 ? gap : 0);
+
+            let text = PHRASES[(phraseIdx++) % PHRASES.length];
+            ctx.font = `${weight} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+            let w = ctx.measureText(text).width;
+
+            // Если фраза не помещается, пробуем подобрать более короткую
+            if (w > remaining) {
+              let fitted = false;
+              for (let k = 0; k < SHORT_PHRASES.length; k++) {
+                const candidate = SHORT_PHRASES[(phraseIdx + k) % SHORT_PHRASES.length];
+                const cw = ctx.measureText(candidate).width;
+                if (cw <= remaining) {
+                  text = candidate;
+                  w = cw;
+                  fitted = true;
+                  break;
+                }
+              }
+              if (!fitted) break;
+            }
+
+            if (rowItems.length > 0) usedWidth += gap;
+            rowItems.push({
+              text,
+              fontSize,
+              weight,
+              width: w,
+              offsetX: usedWidth
+            });
+            usedWidth += w;
+          }
+
+          // Центрируем слова внутри сегмента для чёткой симметрии сердца
+          const startX = leftPx + (segWidth - usedWidth) / 2;
+          const yPos = -ny * scaleY;
+
+          for (const item of rowItems) {
+            const cx = startX + item.offsetX + item.width / 2;
+            const distFromCenter = Math.hypot(cx, yPos);
+            // Плавное появление сверху вниз с лёгким случайным разбросом
+            const appearDelay = t * 2800 + Math.random() * 480;
+
+            words.push({
+              text: item.text,
+              x: cx,
+              y: yPos,
+              fontSize: item.fontSize,
+              weight: item.weight,
+              color: pickColor(),
+              baseAlpha: 0.72 + Math.random() * 0.28,
+              appearDelay,
+              shimmerPhase: Math.random() * Math.PI * 2,
+              shimmerSpeed: 1.4 + Math.random() * 2.2,
+              distFromCenter
+            });
+          }
+        }
+      }
+    }
+
+    function initBgParticles() {
+      bgParticles = [];
+      const count = 48;
+      for (let i = 0; i < count; i++) {
+        bgParticles.push({
+          x: Math.random() * W,
+          y: Math.random() * H,
+          r: 0.6 + Math.random() * 1.5,
+          vx: (Math.random() - 0.5) * 0.16,
+          vy: -0.08 - Math.random() * 0.22,
+          alpha: 0.12 + Math.random() * 0.35,
+          phase: Math.random() * Math.PI * 2,
+          color: Math.random() < 0.7 ? "#ff4d79" : "#ffd1dc"
+        });
+      }
+    }
+
+    function resize() {
+      W = window.innerWidth;
+      H = window.innerHeight;
+      DPR = Math.min(window.devicePixelRatio || 1, 3);
+      canvas.width = Math.floor(W * DPR);
+      canvas.height = Math.floor(H * DPR);
+      canvas.style.width = W + 'px';
+      canvas.style.height = H + 'px';
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+      buildHeartWords();
+      initBgParticles();
+    }
+
+    function spawnTouchEffects(clientX, clientY) {
+      haptic('light');
+      const cx = W / 2;
+      const cy = H / 2;
+
+      // Световая волна по словам сердца
+      ripples.push({
+        x: clientX - cx,
+        y: clientY - cy,
+        startTime: performance.now(),
+        speed: 0.42,
+        maxRadius: Math.max(W, H) * 0.85
+      });
+
+      // Искры и маленькие сердечки
+      for (let i = 0; i < 16; i++) {
+        const angle = (Math.PI * 2 * i) / 16 + (Math.random() - 0.5) * 0.35;
+        const speed = 1.2 + Math.random() * 2.8;
+        burstParticles.push({
+          x: clientX,
+          y: clientY,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 0.8,
+          life: 1,
+          decay: 0.018 + Math.random() * 0.015,
+          size: 4 + Math.random() * 5,
+          isHeart: i % 3 === 0,
+          color: pickColor()
+        });
+      }
+    }
+
+    function drawMiniHeart(x, y, size, color, alpha) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      const s = size * 0.5;
+      ctx.moveTo(0, s * 0.35);
+      ctx.bezierCurveTo(-s, -s * 0.4, -s * 1.4, s * 0.6, 0, s * 1.45);
+      ctx.bezierCurveTo(s * 1.4, s * 0.6, s, -s * 0.4, 0, s * 0.35);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function easeOutCubic(x) {
+      return 1 - Math.pow(1 - x, 3);
+    }
+
+    function render(now) {
+      animFrameId = requestAnimationFrame(render);
+      const elapsed = now - heartStartTime;
+      const tSec = elapsed * 0.001;
+
+      // Чисто чёрный фон
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, W, H);
+
+      // Лёгкое фоновое свечение за сердцем
+      const cx = W / 2;
+      const cy = H / 2 + Math.min(W, H) * 0.01;
+      const glowProgress = Math.min(1, elapsed / 3200);
+      const bgGlow = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.min(W, H) * 0.52);
+      bgGlow.addColorStop(0, `rgba(255, 35, 90, ${0.11 * glowProgress})`);
+      bgGlow.addColorStop(0.55, `rgba(180, 20, 65, ${0.04 * glowProgress})`);
+      bgGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = bgGlow;
+      ctx.fillRect(0, 0, W, H);
+
+      // Фоновые микро-частицы
+      for (const p of bgParticles) {
+        p.x += p.vx;
+        p.y += p.vy;
+        if (p.y < -10) { p.y = H + 10; p.x = Math.random() * W; }
+        if (p.x < -10) p.x = W + 10;
+        if (p.x > W + 10) p.x = -10;
+
+        const twinkle = 0.55 + 0.45 * Math.sin(tSec * 1.8 + p.phase);
+        ctx.globalAlpha = p.alpha * twinkle * glowProgress;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Плавное кинематографичное отдаление камеры при сборке (1.26 -> 1.0)
+      const zoomProgress = easeOutCubic(Math.min(1, elapsed / 3600));
+      const cameraZoom = 1.26 - 0.26 * zoomProgress;
+
+      // Мягкий двойной пульс сердцебиения после сборки
+      let pulseScale = 1;
+      if (elapsed > 2800) {
+        const beatFade = Math.min(1, (elapsed - 2800) / 1000);
+        const cycle = ((elapsed - 2800) % 1350) / 1350;
+        const beat1 = Math.exp(-Math.pow((cycle - 0.14) / 0.055, 2)) * 0.026;
+        const beat2 = Math.exp(-Math.pow((cycle - 0.30) / 0.065, 2)) * 0.015;
+        pulseScale = 1 + (beat1 + beat2) * beatFade;
+      }
+
+      const finalScale = cameraZoom * pulseScale;
+
+      // Обновляем активные световые волны
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const rp = ripples[i];
+        rp.radius = (now - rp.startTime) * rp.speed;
+        if (rp.radius > rp.maxRadius) ripples.splice(i, 1);
+      }
+
+      // Отрисовка слов сердца
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(finalScale, finalScale);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        const localTime = elapsed - w.appearDelay;
+        if (localTime <= 0) continue;
+
+        const fade = easeOutCubic(Math.min(1, localTime / 580));
+        const shimmer = 0.82 + 0.18 * Math.sin(tSec * w.shimmerSpeed + w.shimmerPhase);
+
+        // Проверяем прохождение световой волны от касания
+        let rippleBoost = 0;
+        for (let j = 0; j < ripples.length; j++) {
+          const rp = ripples[j];
+          const d = Math.hypot(w.x - rp.x, w.y - rp.y);
+          const diff = Math.abs(d - rp.radius);
+          if (diff < 48) {
+            rippleBoost = Math.max(rippleBoost, 1 - diff / 48);
+          }
+        }
+
+        const alpha = Math.min(1, w.baseAlpha * fade * shimmer + rippleBoost * 0.55);
+        const yOffset = (1 - fade) * 7;
+        const size = w.fontSize * (1 + rippleBoost * 0.16);
+
+        ctx.font = `${w.weight} ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = rippleBoost > 0.35 ? "#ffffff" : w.color;
+
+        if (rippleBoost > 0.15 || w.color === "#ffffff") {
+          ctx.shadowColor = "rgba(255, 77, 121, 0.85)";
+          ctx.shadowBlur = rippleBoost > 0.15 ? 12 : 6;
+        } else {
+          ctx.shadowColor = "rgba(255, 42, 95, 0.45)";
+          ctx.shadowBlur = 4;
+        }
+
+        ctx.fillText(w.text, w.x, w.y + yOffset);
+      }
+
+      ctx.restore();
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+
+      // Частицы и сердечки от касания
+      for (let i = burstParticles.length - 1; i >= 0; i--) {
+        const bp = burstParticles[i];
+        bp.x += bp.vx;
+        bp.y += bp.vy;
+        bp.vy += 0.035;
+        bp.life -= bp.decay;
+        if (bp.life <= 0) {
+          burstParticles.splice(i, 1);
+          continue;
+        }
+
+        if (bp.isHeart) {
+          drawMiniHeart(bp.x, bp.y, bp.size, bp.color, bp.life);
+        } else {
+          ctx.globalAlpha = bp.life;
+          ctx.fillStyle = bp.color;
+          ctx.beginPath();
+          ctx.arc(bp.x, bp.y, bp.size * 0.28, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function startHeartPhase() {
+      if (startedHeart) return;
+      startedHeart = true;
+
+      terminalEl.classList.add('hidden');
+      resize();
+      canvas.classList.add('active');
+      heartStartTime = performance.now();
+      haptic('medium');
+
+      if (!animFrameId) {
+        animFrameId = requestAnimationFrame(render);
+      }
+    }
+
+    // Интерактивность по касанию/клику
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!startedHeart) return;
+      spawnTouchEffects(e.clientX, e.clientY);
+    });
+
+    window.addEventListener('resize', () => {
+      if (startedHeart) resize();
+    });
+
+    // Старт
+    runTerminal();
+  </script>
+</body>
+</html>
